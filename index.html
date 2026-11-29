@@ -939,7 +939,7 @@ async function refresh(){
   if(!aj.error){const c=aj.data.find(x=>x.clave==="categorias");try{const v=c&&JSON.parse(c.valor);st.cats=Array.isArray(v)?v:[];}catch(e){st.cats=[];}
     const pc=aj.data.find(x=>x.clave==="pedido_cfg");try{st.pedidoCfg=pc?JSON.parse(pc.valor):null;}catch(e){st.pedidoCfg=null;}
     const av=aj.data.find(x=>x.clave==="cierre_aviso");try{const v=av&&JSON.parse(av.valor);st.aviso=v&&typeof v==="object"?v:{modo:"app",num:""};}catch(e){st.aviso={modo:"app",num:""};}}
-  loadCierres();loadConteos();if(puede("fiado"))loadClientes();if(st.superadmin==null&&isDueno())sb.rpc("soy_superadmin").then(r=>{st.superadmin=!r.error&&r.data===true;},()=>{});if(!pushSyncOk){pushSyncOk=true;syncPush();}
+  loadCierres();loadConteos();if(puede("fiado"))loadClientes();if(st.superadmin==null&&isDueno())sb.rpc("soy_superadmin").then(r=>{st.superadmin=!r.error&&r.data===true;if(st.superadmin){try{localStorage.setItem("dl_notrack","1");}catch(e){}}else visita("activos",true);},()=>{});else if(!isDueno())visita("activos",true);if(!pushSyncOk){pushSyncOk=true;syncPush();}
   if(isDueno()){
     const [co,vc]=await Promise.all([sb.from("costos").select("producto_id,costo"),sb.from("venta_costos").select("movimiento_id,costo,sin_costo").eq("sede_id",sede).gte("fecha",st.from)]);
     if(!co.error)st.costos=new Map(co.data.map(r=>[r.producto_id,r.costo]));
@@ -967,13 +967,20 @@ const sedeActual=()=>st.sedes.find(s=>s.id===st.sede)||null;
 const appUrl=()=>location.origin+location.pathname;
 function showLogin(on){$("#login").classList.toggle("on",on);document.body.classList.toggle("locked",on);}
 function loginPanel(name){
-  if(name==="newForm"&&$("#newForm").hidden)newFormT=Date.now();
+  if(name==="newForm"&&$("#newForm").hidden){newFormT=Date.now();visita("verCrear");}
   ["loginForm","empForm","pinForm","sedePick","reqForm","newForm"].forEach(id=>{$("#"+id).hidden=id!==name;});
   $("#lTabs").hidden=name==="sedePick";
   document.querySelectorAll("[data-lt]").forEach(x=>x.classList.toggle("on",(x.dataset.lt==="in"&&name==="loginForm")||(x.dataset.lt==="emp"&&["empForm","pinForm"].includes(name))||(x.dataset.lt==="new"&&name==="newForm")));
   const alt=document.getElementById("lAltNew");if(alt)alt.hidden=name==="newForm"||name==="sedePick";
 }
 function loginMsg(m){$("#lMsg").textContent=m||"";$("#lMsg").hidden=!m;}
+/* ---------- contador de visitas (mismo esquema en todas las apps de DL COMPANY) ---------- */
+const VIS_APP="cuadra",VIS_ADS=/[?&](utm_source|registro|signup|fbclid)/i.test(location.search);
+const visQ=[];
+function visita(ev,porDia){
+  try{if(localStorage.getItem("dl_notrack")==="1")return;const d=new Date(Date.now()-5*3600e3).toISOString().slice(0,10),k="dlv_"+ev+(porDia?"_"+d:""),S=porDia?localStorage:sessionStorage;if(S.getItem(k))return;S.setItem(k,"1");}catch(e){}
+  if(sb)sb.rpc("anotar_visita",{p_app:VIS_APP,p_evento:ev}).then(()=>{},()=>{});else visQ.push(ev);
+}
 try{const em=localStorage.getItem("cp_email");if(em){$("#lEmail").value=em;}else if(localStorage.getItem("cp_remember")==="0")$("#lRemember").checked=false;}catch(e){}
 (function(){const e=LS.get("cp_emp",null);if(e){$("#eNom").value=e.nombre||"";$("#eNit").value=e.nit||"";$("#pUsr").value=e.usr||"";}})();
 document.querySelectorAll("[data-lt]").forEach(b=>b.onclick=()=>{
@@ -1005,6 +1012,7 @@ $("#newForm").addEventListener("submit",async e=>{
   if(pass.length<6){err.textContent="La contraseña debe tener mínimo 6 caracteres.";return;}
   if($("#nWeb").value||Date.now()-newFormT<2500){err.textContent="Revisa los datos e intenta de nuevo.";newFormT=Date.now();return;}
   if(!$("#nAcepto").checked){err.textContent="Debes aceptar los Términos y la Política de privacidad.";return;}
+  visita("intento");
   b.disabled=true;b.textContent="Creando tu cuenta…";
   try{
     if(dig.length>=6){const ok=await sb.rpc("nit_disponible",{p_nit:nit});if(!ok.error&&ok.data===false){err.textContent="Ese NIT ya está registrado. Si es tu empresa, ingresa en 👑 Dueño o escríbenos por WhatsApp.";return;}}
@@ -1012,6 +1020,7 @@ $("#newForm").addEventListener("submit",async e=>{
     const {data,error}=await sb.auth.signUp({email:mail,password:pass,options:{data:{negocio:nom,nit,tipo:nTipo},emailRedirectTo:appUrl()}});
     if(error){const m=String(error.message||"");
       err.textContent=/already|registered|exists/i.test(m)?"Ese correo ya tiene una cuenta. Ingresa en 👑 Dueño.":/NIT_REGISTRADO|Database error/i.test(m)?"Ese NIT ya está registrado. Si es tu empresa, ingresa en 👑 Dueño.":/password/i.test(m)?"La contraseña es muy débil. Usa letras y números.":/rate|limit|seconds/i.test(m)?"Demasiados intentos. Espera un momento e intenta de nuevo.":/fetch|network/i.test(m)?"Sin internet. Intenta de nuevo.":"No se pudo crear la cuenta: "+m;return;}
+    visita("cuenta");
     try{localStorage.setItem("cp_email",mail);}catch(_){}
     $("#lEmail").value=mail;$("#nPass").value="";
     if(data&&data.session){toast("🎉 ¡Bienvenido a DL CUADRA PRO! Tu cuenta Gratis está lista");}
@@ -1264,10 +1273,11 @@ async function init(){
   if(CFG.SUPABASE_URL&&CFG.SUPABASE_ANON_KEY&&window.supabase){
     st.mode="db";
     sb=window.supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY);
+    visita("visitas");if(VIS_ADS){visita("anuncio");}while(visQ.length)sb.rpc("anotar_visita",{p_app:VIS_APP,p_evento:visQ.shift()}).then(()=>{},()=>{});
     sb.auth.onAuthStateChange((ev,session)=>{
       if(ev==="PASSWORD_RECOVERY")setTimeout(newPasswordSheet,300);
       const u=session?.user||null,was=st.user?.id;st.user=u;
-      if(!u){st.perfil=null;st.empresa=null;st.sedes=[];st.sede=null;showLogin(true);if($("#sedePick").hidden===false)loginPanel("loginForm");setStatus("Sin sesión","off");stopData();applyRole();return;}
+      if(!u){st.perfil=null;st.empresa=null;st.sedes=[];st.sede=null;showLogin(true);if($("#sedePick").hidden===false)loginPanel("loginForm");if(VIS_ADS&&!st.visAdsOpen){st.visAdsOpen=true;loginPanel("newForm");}setStatus("Sin sesión","off");stopData();applyRole();return;}
       if(was===u.id&&st.perfil)return;
       setTimeout(()=>boot(),0);
     });
@@ -2118,18 +2128,18 @@ function showPlanes(motivo){
   openSheet(`<h3>${motivo?"🔒 Mejora tu plan":"Planes DL CUADRA PRO"}</h3>
     <p class="hint">${motivo?esc(motivo)+" ":""}${st.perfil?`Tu plan actual: <b>${PLANES[cur].n}</b>${venc}.`:"Empieza gratis y mejora cuando lo necesites."}</p>
     <div class="lanza"><b>🚀 -50%</b><span>Precio de lanzamiento por ser una app nueva. Aprovecha: paga la mitad y conserva este precio mientras renueves.</span></div>${fxNote()}
-    ${st.perfil&&st.mode==="db"?(isDueno()?`<div class="card" style="padding:12px;margin:0 0 12px;border-color:rgba(46,242,160,.45)"><div style="font-weight:800;margin:0 0 6px">🔑 ¿Ya pagaste? Activa tu código</div>
-      <div style="display:flex;gap:8px"><input id="cdIn" class="mono" maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="DLC-PRO-30D-XXXX-XXXX" style="flex:1;min-width:0;text-transform:uppercase;background:rgba(127,127,127,.08);border:1px solid var(--line2);border-radius:12px;padding:11px 12px;color:var(--ink);font-size:14px"><button class="btn pri" type="button" id="cdGo" style="flex:none">Activar</button></div>
+    ${st.perfil&&st.mode==="db"?(isDueno()?`<div class="card" style="padding:12px;margin:0 0 12px;border-color:rgba(46,242,160,.45)"><div style="font-weight:800;margin:0 0 6px">🎟️ ¿Ya pagaste? Activar membresía</div>
+      <div style="display:flex;gap:8px"><input id="cdIn" class="mono" maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXXX" style="flex:1;min-width:0;text-transform:uppercase;background:rgba(127,127,127,.08);border:1px solid var(--line2);border-radius:12px;padding:11px 12px;color:var(--ink);font-size:14px"><button class="btn pri" type="button" id="cdGo" style="flex:none">Activar</button></div>
       <p class="hint" style="margin:6px 0 0">El plan se activa al instante. Si renuevas el mismo plan, los días se suman a los que te quedan.</p></div>`:`<div class="cdiff warn" style="margin:0 0 12px">Para cambiar de plan, habla con el dueño del negocio.</div>`):""}
     ${ORDEN.map(k=>{const P=PLANES[k],isCur=k===cur&&!!st.perfil,up=ORDEN.indexOf(k)>ORDEN.indexOf(cur);
       return `<div class="plan ${isCur?"cur":""} ${k==="premium"?"hl":""}"><h4><span>${P.ico} ${P.n}${isCur?' <em class="pcur">Tu plan</em>':""}${k==="premium"&&!isCur?' <em class="prec">Recomendado</em>':""}${P.antes?' <em class="pdesc">-50%</em>':""}</span><span class="num">${P.antes?`<span class="pantes">$${P.antes.toLocaleString("es-CO")}</span>`:""}${P.p?"$"+P.p.toLocaleString("es-CO")+"<small>/mes</small>":"$0"}${P.p?`<span class="pusd">US$ ${usdOf(P.p)}/mes${P.antes?` · antes US$ ${usdOf(P.antes)}`:""}</span>`:""}</span></h4>
         <ul>${P.f.map(x=>`<li>${x}</li>`).join("")}</ul>
         ${P.p?`<div class="panual"><div><b>📅 Pago anual</b><span>14 meses: pagas 12 y te regalamos 2</span></div><div class="num" style="text-align:right">${P.antes?`<s>$${(P.antes*12).toLocaleString("es-CO")}</s>`:""}<b>$${(P.p*12).toLocaleString("es-CO")}</b><span>$${(Math.round(P.p*12/14/100)*100).toLocaleString("es-CO")} al mes · anual US$ ${usdOf(P.p*12)}</span></div></div>`:""}
         ${P.p&&(up||isCur||!st.perfil)?`<div class="pbtns"><a class="btn ${k==="premium"?"pri":"dark"} pbuy" href="${wa(k,0)}" target="_blank" rel="noopener">${isCur?"Renovar":"Quiero"} mensual</a><a class="btn ${k==="premium"?"pri":"dark"} pbuy" href="${wa(k,1)}" target="_blank" rel="noopener">${isCur?"Renovar":"Quiero"} anual</a></div>`:""}</div>`;}).join("")}
-    <p class="hint" style="text-align:center"><b>Pago anual:</b> 14 meses por el precio de 12.<br><b>¿Cómo pagar?</b> Escríbenos por WhatsApp con el plan que quieres, paga por Nequi o transferencia y te enviamos tu <b>código de activación</b>. Lo ingresas aquí arriba y listo.<br>Si el plan vence, tu cuenta pasa a Gratis sin perder tus datos. Consulta la <a href="legal.html#reembolsos" target="_blank" rel="noopener">política de reembolsos</a>.</p>
+    <p class="hint" style="text-align:center"><b>Pago anual:</b> 14 meses por el precio de 12.<br><b>💳 ¿Cómo pagas desde Colombia?</b> Por <b>Nequi</b> o <b>llave Bre-B</b> (desde cualquier banco). Toca el plan que quieres, nos escribes por WhatsApp, te enviamos los datos de pago y apenas nos mandas el comprobante te enviamos tu <b>código de activación</b>. Lo escribes aquí arriba en <b>Activar membresía</b> y listo.<br>Si el plan vence, tu cuenta pasa a Gratis sin perder tus datos. Consulta la <a href="legal.html#reembolsos" target="_blank" rel="noopener">política de reembolsos</a>.</p>
     <button class="btn ghost wide" data-x>Cerrar</button>`,s=>{s.querySelector("[data-x]").onclick=closeSheet;
       const go=s.querySelector("#cdGo");if(go)go.onclick=async()=>{
-        const inp=s.querySelector("#cdIn"),cod=inp.value.trim().toUpperCase().replace(/\s+/g,"");
+        const inp=s.querySelector("#cdIn");let cod=inp.value.trim().toUpperCase().replace(/\s+/g,"");if(/^[A-Z0-9]{11}$/.test(cod))cod=cod.slice(0,5)+"-"+cod.slice(5);
         if(cod.length<10){toast("Escribe el código completo");inp.focus();return;}
         go.disabled=true;go.textContent="…";
         try{const r=await sb.rpc("canjear_codigo",{p_codigo:cod});if(r.error)throw r.error;
@@ -3032,13 +3042,32 @@ function leer(s,i,last){
 const DIAS=[[30,"1 mes"],[90,"3 meses"],[180,"6 meses"],[426,"Anual · 14 meses"]];
 const durTxt=d=>{const x=DIAS.find(y=>y[0]===d);return x?x[1]:d===365?"1 año":d+" días";};
 const fechaC=s=>s?new Date(String(s).length<=10?s+"T12:00":s).toLocaleDateString("es-CO",{day:"numeric",month:"short",year:"numeric"}):"";
-function msgCodigo(c,plan,dias){const P=PLANES[plan];return `¡Hola! 👋 Gracias por tu pago.\n\nTu código de activación de *DL CUADRA PRO* es:\n\n*${c}*\n\nPlan ${P.ico} *${P.n}* por ${durTxt(dias)}.\n\nCómo activarlo:\n1. Abre la app y entra con tu cuenta de dueño.\n2. Toca tu plan (o Menú → Planes).\n3. Pega el código en "Activa tu código" y toca *Activar*.\n\nCualquier duda, aquí estamos. — DL COMPANY -TECHNOLOGY-`;}
+/* ---------- reporte de visitas (mismo esquema en todas las apps de DL COMPANY) ---------- */
+const VIS_EV=["visitas","anuncio","verCrear","intento","cuenta","activos"];
+async function visitasHTML(){
+  const r=await sb.rpc("visitas_resumen",{p_app:VIS_APP,p_dias:14});
+  if(r.error)return '<div class="empty">No se pudieron cargar las visitas.</div>';
+  const by={},tot={};VIS_EV.forEach(k=>tot[k]=0);
+  (r.data||[]).forEach(x=>{(by[x.dia]=by[x.dia]||{})[x.evento]=x.n;if(x.evento in tot)tot[x.evento]+=x.n;});
+  const pct=(a,b)=>b?Math.round(a*100/b)+"%":"—",dias=Object.keys(by).sort().reverse();
+  const tile=(n,t,s)=>`<div style="background:rgba(127,127,127,.08);border-radius:12px;padding:9px 6px;text-align:center"><b style="display:block;font-size:19px">${n}</b><span style="display:block;font-size:11.5px;font-weight:700;line-height:1.2">${t}</span><small style="color:var(--muted);font-size:10.5px">${s}</small></div>`;
+  const fd=d=>new Date(d+"T12:00").toLocaleDateString("es-CO",{weekday:"short",day:"numeric",month:"short"});
+  return `<p class="hint">Últimos 14 días. Tus propias visitas como administrador no se cuentan.</p>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 0 10px">
+      ${tile(tot.visitas,"Abrieron la app",tot.anuncio+" desde anuncios")}${tile(tot.verCrear,"Vieron \"Crear cuenta\"",pct(tot.verCrear,tot.visitas)+" de las visitas")}${tile(tot.intento,"Tocaron \"Crear cuenta\"",pct(tot.intento,tot.visitas)+" de las visitas")}
+      ${tile(tot.cuenta,"Cuentas creadas",pct(tot.cuenta,tot.visitas)+" de las visitas")}${tile(tot.activos,"Usuarios activos","suma de días")}${tile(pct(tot.cuenta,tot.intento),"Registro exitoso","de quienes lo intentaron")}
+    </div>
+    ${dias.length?`<div class="card" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--muted);font-size:10.5px"><th style="text-align:left;padding:5px">Día</th><th>Visitas</th><th>Anuncio</th><th>Vieron</th><th>Tocaron</th><th>Cuentas</th><th>Activos</th></tr></thead><tbody>
+      ${dias.map(d=>{const x=by[d],n=k=>x[k]||0;return `<tr style="border-top:1px solid var(--line2)"><td style="padding:6px 5px">${fd(d)}</td><td style="text-align:center">${n("visitas")}</td><td style="text-align:center">${n("anuncio")}</td><td style="text-align:center">${n("verCrear")}</td><td style="text-align:center">${n("intento")}</td><td style="text-align:center"><b>${n("cuenta")}</b></td><td style="text-align:center">${n("activos")}</td></tr>`;}).join("")}
+    </tbody></table></div>`:'<div class="empty">Aún no hay visitas registradas. Empiezan a contarse desde hoy.</div>'}`;
+}
+function msgCodigo(c,plan,dias){const P=PLANES[plan];return `¡Listo! ✅ Recibí tu pago, muchas gracias 🙌\n\nTu plan ${P.ico} *${P.n.toUpperCase()}* de *DL CUADRA PRO* ya está listo 🎉 Este es tu código de activación:\n\n*${c}*\n\n👉 Abre la app con tu cuenta de dueño, toca *Menú → Planes* y escribe el código en *Activar membresía*. Tu plan queda activo por ${durTxt(dias)}.\n\nSi no ves el cambio, cierra y vuelve a abrir la app.\n\nGracias por confiar en nosotros 💚\n*DL COMPANY -TECHNOLOGY-*`;}
 async function panelDL(tab){
   if(!st.superadmin)return;
   let gen={plan:"pro",dias:30,cant:1,nota:"",res:null},cods=null,emps=null,q="";
   const draw=async s=>{
     const T=`<div class="grab"></div><h3>🛠️ Panel DL COMPANY</h3>
-      <div class="seg" id="dlT" style="margin:0 0 12px"><button type="button" data-t="gen" class="${tab==="gen"?"on":""}">🔑 Generar</button><button type="button" data-t="cod" class="${tab==="cod"?"on":""}">📋 Códigos</button><button type="button" data-t="emp" class="${tab==="emp"?"on":""}">👥 Clientes</button></div>`;
+      <div class="seg" id="dlT" style="margin:0 0 12px"><button type="button" data-t="gen" class="${tab==="gen"?"on":""}">🔑 Generar</button><button type="button" data-t="cod" class="${tab==="cod"?"on":""}">📋 Códigos</button><button type="button" data-t="emp" class="${tab==="emp"?"on":""}">👥 Clientes</button><button type="button" data-t="vis" class="${tab==="vis"?"on":""}">📈 Visitas</button></div>`;
     let B="";
     if(tab==="gen"){
       B=`<div class="ctit">Plan</div><div class="rranges" id="gP">${["pro","premium","empresarial"].map(k=>`<button type="button" data-p="${k}" class="${gen.plan===k?"on":""}">${PLANES[k].ico} ${PLANES[k].n}</button>`).join("")}</div>
@@ -3048,6 +3077,8 @@ async function panelDL(tab){
         <p class="hint">Valor: <b>$${(PLANES[gen.plan].p*Math.round(gen.dias/30)).toLocaleString("es-CO")}</b> por código (${PLANES[gen.plan].n} × ${Math.round(gen.dias/30)} ${Math.round(gen.dias/30)===1?"mes":"meses"}).</p>
         <button class="btn pri wide" type="button" id="gGo">Generar ${gen.cant>1?gen.cant+" códigos":"código"}</button>
         ${gen.res?`<div class="ctit" style="margin-top:14px">✅ Listos para enviar</div><div class="card">${gen.res.map(c=>`<div class="rrow"><div class="grow"><div class="t mono" style="font-size:14px">${c}</div><div class="sub">${PLANES[gen.plan].n} · ${durTxt(gen.dias)}</div></div><button class="btn sm" data-cp="${c}">Copiar</button><button class="btn sm pri" data-wa="${c}">📲</button></div>`).join("")}</div>`:""}`;
+    }else if(tab==="vis"){
+      B=await visitasHTML();
     }else if(tab==="cod"){
       if(!cods){const r=await sb.rpc("listar_codigos",{p_limite:300});cods=r.data||[];}
       const ql=q.toLowerCase(),L=cods.filter(c=>!ql||c.codigo.toLowerCase().includes(ql)||(c.nota||"").toLowerCase().includes(ql)||(c.usado_nombre||"").toLowerCase().includes(ql));
