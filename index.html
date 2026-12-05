@@ -3473,11 +3473,58 @@ $("#guiaPill").onclick=()=>{if($("#login").classList.contains("on")){startTour("
 setTimeout(()=>{let seen=null;try{seen=localStorage.getItem("cp_tour_login");}catch(e){}
   if(!seen&&$("#login").classList.contains("on")&&!$("#loginForm").hidden&&!tourOn())startTour("login");},1400);
 
+/* ---------- ARIA: arranque guiado del dueño (primeros pasos y resumen del día) ---------- */
+{
+  const tab=v=>{const b=document.querySelector('nav.tabs button[data-v="'+v+'"]');if(b&&!b.hidden)b.click();};
+  const clic=(v,id)=>()=>{tab(v);setTimeout(()=>{const b=$(id);if(b&&!b.hidden){b.scrollIntoView({block:"center"});b.click();}},250);};
+  const ver=(v,id)=>()=>{tab(v);setTimeout(()=>{const b=id&&$(id);if(b)b.scrollIntoView({block:"center",behavior:"smooth"});},250);};
+  const clave=k=>"dl_arr_cuadra_"+k+"_"+((st.empresa&&st.empresa.id)||"local");
+  const marca=k=>{try{localStorage.setItem(clave(k),"1");}catch(e){}};
+  const tiene=k=>{try{return localStorage.getItem(clave(k))==="1";}catch(e){return false;}};
+  window.DL_ARRANQUE=function(){
+    if(!st.perfil||!isDueno()||$("#login").classList.contains("on")||tourOn())return null;
+    const prods=[...st.prods.values()];
+    if(st.movs.some(m=>m.tipo==="venta"))marca("venta");
+    if((st.cierres||[]).length)marca("cierre");
+    if(st.adm&&st.adm.cajeros&&st.adm.cajeros.length)marca("cajero");
+    const conCosto=prods.some(p=>(st.costos.get(p.id)||p.costo||0)>0);
+    const gratis=st.mode==="db"&&planActual()==="gratis";
+    const pasos=[
+      {id:"productos",t:"Carga tus productos con su precio",hecho:prods.length>=5,irTexto:"Agregar un producto",ir:clic("inv","#btnNewProd"),
+        ayuda:"En *Inventario* toca *➕ Nuevo producto*: escanea el código de barras o escribe el nombre, el *precio de venta* y cuántas unidades tienes. Empieza por lo que más vendes."+(prods.length&&prods.length<5?"\n\nVas con *"+prods.length+"* de 5.":"")},
+      {id:"costo",t:"Ponle el precio de compra para ver tu ganancia",hecho:conCosto,irTexto:"Ir al inventario",ir:ver("inv"),
+        ayuda:"Toca un producto → *Editar* → *Precio de compra* (lo que te cuesta a ti). Con eso la app te dice cuánto *ganaste* de verdad cada día, no solo cuánto vendiste."},
+      {id:"venta",t:"Haz tu primera venta",hecho:tiene("venta"),irTexto:"Ir a vender",ir:ver("vender"),
+        ayuda:"En *Vender* toca los productos que se lleva el cliente, luego *Cobrar*: eliges efectivo o QR y la app calcula las *vueltas*. El inventario se descuenta solo."},
+      {id:"cierre",t:"Cierra la caja al final del día",hecho:tiene("cierre"),irTexto:"Cerrar la caja",ir:ver("dia","#btnCierre"),
+        ayuda:"En *Día* toca *🔒 Cerrar caja y guardar*: cuentas el efectivo y la app te dice si *cuadró, faltó o sobró* plata. El cierre queda guardado y lo puedes mandar por WhatsApp a tu socio o contador."},
+      {id:"cajero",t:"Crea un cajero para que venda por ti",pro:gratis,hecho:tiene("cajero"),irTexto:"Ir a Administración",ir:()=>tab("admin"),
+        ayuda:"En *Administración* agrega un cajero con su *PIN*. Él vende desde su celular *sin ver tu ganancia*, y a ti te llega el aviso cuando cierra la caja."+(gratis?"\n\nLos cajeros vienen desde el plan *PRO*.":"")}
+    ];
+    let resumen=null;
+    if(prods.length){
+      const r=dayStats(today()),l=[];
+      if(r.ventas.length){
+        l.push("🧾 Hoy llevas *"+r.ventas.length+"* venta(s) por *"+fmt(r.tot)+"*");
+        if(r.costo>0)l.push("📈 Ganancia: *"+fmt(r.gan)+"*"+(r.sinCosto?" (sin contar "+r.sinCosto+" unidad(es) sin precio de compra)":""));
+        if(r.ga)l.push("💸 Gastos: *"+fmt(r.ga)+"*");
+        l.push("💵 En caja debe haber *"+fmt(r.caja)+"* en efectivo");
+        if(r.fi)l.push("📒 Fiado hoy: *"+fmt(r.fi)+"*");
+      }else l.push("🧾 Todavía no hay ventas hoy. ¡A vender! 💪");
+      const bajos=prods.filter(p=>(p.stock||0)>0&&(p.stock||0)<=minOf(p)).length,agot=prods.filter(p=>(p.stock||0)<=0).length;
+      if(bajos||agot)l.push("📉 *"+bajos+"* bajo(s) de stock y *"+agot+"* agotado(s): toca pedirlos.");
+      const acciones=[{t:"📅 Ver el día",ir:ver("dia")}];
+      if(bajos||agot)acciones.push({t:"🛒 Armar el pedido",ir:clic("inv","#btnPedido")});
+      resumen={texto:l.join("\n"),acciones};
+    }
+    return {titulo:"Tu caja cuadrada en 5 pasos",que:"caja",pasos,resumen};
+  };
+}
 init();
 })();
 </script>
 <!-- Asistente automático DL COMPANY: responde al instante los botones de WhatsApp -->
 <script>window.DL_CHAT_APP='cuadra';</script>
-<script src="https://dl-company-technology.github.io/chat/dl-chat.js?v=2" async></script>
+<script src="https://dl-company-technology.github.io/chat/dl-chat.js?v=3" async></script>
 </body>
 </html>
