@@ -2101,13 +2101,33 @@ const DODO_PREMIUM="https://checkout.dodopayments.com/buy/pdt_0Nt0kciM69g38i5AeN
 function pagoPendiente(){if(pagoPendiente.v===undefined){pagoPendiente.v=false;try{pagoPendiente.v=new URLSearchParams(location.search).get("pago")==="ok";if(pagoPendiente.v)history.replaceState(null,"",location.pathname);}catch(e){}}return pagoPendiente.v;}
 function pagarTarjeta(){if(!st.empresa||!st.empresa.id){toast("Ingresa a tu cuenta de dueño para pagar");return;}
   window.open(DODO_PREMIUM+"&metadata_app=DL_CUADRA&metadata_cuenta="+encodeURIComponent(st.empresa.id)+"&redirect_url="+encodeURIComponent(location.origin+location.pathname+"?pago=ok"),"_blank","noopener");}
+/* ---------- Pago en pesos (Wompi): tarjeta, PSE, Nequi o Bancolombia, se activa solo ---------- */
+const WOMPI_FN="https://bezuvyjchyyloatnwrad.supabase.co/functions/v1/wompi-pagos";
+async function pagarConWompiCuadra(plan,anual){
+  if(!st.empresa||!st.empresa.id){toast("Ingresa a tu cuenta de dueño para pagar");return;}
+  const meses=anual?14:1;
+  try{
+    const r=await fetch(`${WOMPI_FN}?app=cuadra&plan=${plan}&meses=${meses}&cuenta=${encodeURIComponent(st.empresa.id)}`);
+    const j=await r.json();
+    if(!j.ok)throw new Error(j.error||"No se pudo generar el pago");
+    const redirect=location.origin+location.pathname+"?pago=ok";
+    const url="https://checkout.wompi.co/p/?public-key="+encodeURIComponent(j.public_key)
+      +"&currency="+encodeURIComponent(j.currency)
+      +"&amount-in-cents="+j.amount_in_cents
+      +"&reference="+encodeURIComponent(j.reference)
+      +"&signature:integrity="+encodeURIComponent(j.signature)
+      +"&redirect-url="+encodeURIComponent(redirect);
+    window.open(url,"_blank","noopener");
+  }catch(e){toast("⚠️ No se pudo iniciar el pago. Intenta de nuevo.");}
+}
 async function esperarPagoTarjeta(){pagoPendiente.v=false;
-  const listo=()=>st.plan&&(st.plan.plan==="premium"||st.plan.plan==="empresarial");
-  openSheet(`<div style="text-align:center"><div style="font-size:54px">⏳</div><h3>¡Gracias por tu pago!</h3><p class="hint">Estamos confirmando tu pago para activar <b>Premium</b> en ${esc(st.empresa.nombre||"tu negocio")}. Tarda unos segundos…</p></div>`);
+  const antes=(st.plan&&st.plan.plan)||"gratis";
+  const listo=()=>st.plan&&st.plan.plan!=="gratis"&&st.plan.plan!==antes;
+  openSheet(`<div style="text-align:center"><div style="font-size:54px">⏳</div><h3>¡Gracias por tu pago!</h3><p class="hint">Estamos confirmando tu pago para activar tu plan en ${esc(st.empresa.nombre||"tu negocio")}. Tarda unos segundos…</p></div>`);
   for(let i=0;i<15&&!listo();i++){await new Promise(r=>setTimeout(r,4000));try{const r=await sb.rpc("mi_plan");if(!r.error&&r.data)st.plan=r.data;}catch(e){}}
   closeSheet();await loadContext().catch(()=>{});render();
-  if(listo())openSheet(`<div style="text-align:center"><div style="font-size:54px">🎉</div><h3>¡Premium activado!</h3><p class="hint">${esc(st.empresa.nombre||"")}${st.plan.vence?` · hasta el <b>${new Date(st.plan.vence+"T12:00").toLocaleDateString("es-CO",{day:"numeric",month:"long"})}</b>`:""}. Se renueva solo cada mes con tu tarjeta.</p></div><button class="btn pri wide" data-x style="margin-top:10px">Listo</button>`,s=>{s.querySelector("[data-x]").onclick=closeSheet;});
-  else openSheet(`<div style="text-align:center"><div style="font-size:54px">💳</div><h3>Tu pago se está confirmando</h3><p class="hint">Premium se activará solo en unos minutos. Si no ves el cambio, escríbenos y te ayudamos.</p></div><a class="btn wide" style="background:#25d366;color:#fff;text-align:center" target="_blank" rel="noopener" href="https://wa.me/573218641539?text=${encodeURIComponent(`Hola DL Company 👋 Vengo de la app DL CUADRA PRO. Pagué Premium con tarjeta y no se activó.\nNegocio: ${st.empresa.nombre||""}\nNIT: ${st.empresa.nit||""}`)}">💬 Escribir por WhatsApp</a><button class="btn ghost wide" data-x style="margin-top:8px">Listo</button>`,s=>{s.querySelector("[data-x]").onclick=closeSheet;});}
+  if(listo())openSheet(`<div style="text-align:center"><div style="font-size:54px">🎉</div><h3>¡Plan ${esc((PLANES[st.plan.plan]||{}).n||st.plan.plan)} activado!</h3><p class="hint">${esc(st.empresa.nombre||"")}${st.plan.vence?` · hasta el <b>${new Date(st.plan.vence+"T12:00").toLocaleDateString("es-CO",{day:"numeric",month:"long"})}</b>`:""}.</p></div><button class="btn pri wide" data-x style="margin-top:10px">Listo</button>`,s=>{s.querySelector("[data-x]").onclick=closeSheet;});
+  else openSheet(`<div style="text-align:center"><div style="font-size:54px">💳</div><h3>Tu pago se está confirmando</h3><p class="hint">Tu plan se activará solo en unos minutos. Si no ves el cambio, escríbenos y te ayudamos.</p></div><a class="btn wide" style="background:#25d366;color:#fff;text-align:center" target="_blank" rel="noopener" href="https://wa.me/573218641539?text=${encodeURIComponent(`Hola DL Company 👋 Vengo de la app DL CUADRA PRO. Pagué un plan y no se activó.\nNegocio: ${st.empresa.nombre||""}\nNIT: ${st.empresa.nit||""}`)}">💬 Escribir por WhatsApp</a><button class="btn ghost wide" data-x style="margin-top:8px">Listo</button>`,s=>{s.querySelector("[data-x]").onclick=closeSheet;});}
 function avisoVence(){
   try{const pl=st.plan;if(!pl||!isDueno()||!pl.vence||pl.plan==="gratis")return;
     const d=Math.round((new Date(pl.vence+"T12:00")-new Date(today()+"T12:00"))/864e5);if(d>5||d<0)return;
@@ -2148,10 +2168,11 @@ function showPlanes(motivo){
       return `<div class="plan ${isCur?"cur":""} ${k==="premium"?"hl":""}"><h4><span>${P.ico} ${P.n}${isCur?' <em class="pcur">Tu plan</em>':""}${k==="premium"&&!isCur?' <em class="prec">Recomendado</em>':""}${P.antes?' <em class="pdesc">-50%</em>':""}</span><span class="num">${P.antes?`<span class="pantes">$${P.antes.toLocaleString("es-CO")}</span>`:""}${P.p?"$"+P.p.toLocaleString("es-CO")+"<small>/mes</small>":"$0"}${P.p?`<span class="pusd">${k==="premium"?`💳 US$ ${USD_PREMIUM}/mes con tarjeta`:`US$ ${usdOf(P.p)}/mes${P.antes?` · antes US$ ${usdOf(P.antes)}`:""}`}</span>`:""}</span></h4>
         <ul>${P.f.map(x=>`<li>${x}</li>`).join("")}</ul>
         ${P.p?`<div class="panual"><div><b>📅 Pago anual</b><span>14 meses: pagas 12 y te regalamos 2</span></div><div class="num" style="text-align:right">${P.antes?`<s>$${(P.antes*12).toLocaleString("es-CO")}</s>`:""}<b>$${(P.p*12).toLocaleString("es-CO")}</b><span>$${(Math.round(P.p*12/14/100)*100).toLocaleString("es-CO")} al mes · anual US$ ${usdOf(P.p*12)}</span></div></div>`:""}
-        ${P.p&&(up||isCur||!st.perfil)?`<div class="pbtns"><a class="btn ${k==="premium"?"pri":"dark"} pbuy" href="${wa(k,0)}" target="_blank" rel="noopener">${isCur?"Renovar":"Quiero"} mensual</a><a class="btn ${k==="premium"?"pri":"dark"} pbuy" href="${wa(k,1)}" target="_blank" rel="noopener">${isCur?"Renovar":"Quiero"} anual</a></div>`:""}${k==="premium"&&cur!=="empresarial"&&(!st.perfil||isDueno())?`<button class="btn wide" type="button" data-dodo style="margin-top:8px;background:linear-gradient(135deg,#60a5fa,#8b5cf6);color:#fff">💳 Pagar con tarjeta · US$ ${USD_PREMIUM}/mes</button><p class="hint" style="margin:6px 0 0;font-size:12px;text-align:center">Se activa solo al pagar y se renueva cada mes. Cancelas cuando quieras.</p>`:""}</div>`;}).join("")}
-    <p class="hint" style="text-align:center"><b>Pago anual:</b> 14 meses por el precio de 12.<br><b>💳 ¿Cómo pagas desde Colombia?</b> Por <b>Nequi</b> o <b>llave Bre-B</b> (desde cualquier banco). Toca el plan que quieres, nos escribes por WhatsApp, te enviamos los datos de pago y apenas nos mandas el comprobante te enviamos tu <b>código de activación</b>. Lo escribes aquí arriba en <b>Activar membresía</b> y listo.<br>🌎 <b>Desde cualquier país:</b> Premium con tarjeta de crédito o débito por <b>US$ ${USD_PREMIUM} al mes</b>. Se activa solo, sin códigos.<br>Si el plan vence, tu cuenta pasa a Gratis sin perder tus datos. Consulta la <a href="legal.html#reembolsos" target="_blank" rel="noopener">política de reembolsos</a>.</p>
+        ${P.p&&(up||isCur||!st.perfil)?`<div class="pbtns"><button class="btn ${k==="premium"?"pri":"dark"} pbuy" type="button" data-wompi="${k}" data-anual="0">${isCur?"Renovar":"Quiero"} mensual</button><button class="btn ${k==="premium"?"pri":"dark"} pbuy" type="button" data-wompi="${k}" data-anual="1">${isCur?"Renovar":"Quiero"} anual</button></div><p class="hint" style="margin:6px 0 0;font-size:12px;text-align:center">Pagas con Nequi, PSE, Bancolombia o tarjeta y se activa solo.</p>`:""}${k==="premium"&&cur!=="empresarial"&&(!st.perfil||isDueno())?`<button class="btn wide" type="button" data-dodo style="margin-top:8px;background:linear-gradient(135deg,#60a5fa,#8b5cf6);color:#fff">💳 Pagar con tarjeta internacional · US$ ${USD_PREMIUM}/mes</button><p class="hint" style="margin:6px 0 0;font-size:12px;text-align:center">Se activa solo al pagar y se renueva cada mes. Cancelas cuando quieras.</p>`:""}</div>`;}).join("")}
+    <p class="hint" style="text-align:center"><b>Pago anual:</b> 14 meses por el precio de 12.<br><b>💳 ¿Cómo pagas desde Colombia?</b> Toca el plan que quieres y paga con <b>Nequi, PSE, Bancolombia o tarjeta</b>: se activa solo, sin WhatsApp y sin códigos.<br>🌎 <b>Desde cualquier país:</b> Premium con tarjeta de crédito o débito por <b>US$ ${USD_PREMIUM} al mes</b>.<br>Si el plan vence, tu cuenta pasa a Gratis sin perder tus datos. Consulta la <a href="legal.html#reembolsos" target="_blank" rel="noopener">política de reembolsos</a>.</p>
     <button class="btn ghost wide" data-x>Cerrar</button>`,s=>{s.querySelector("[data-x]").onclick=closeSheet;
       const dd=s.querySelector("[data-dodo]");if(dd)dd.onclick=()=>{if(!st.perfil||st.mode!=="db"){closeSheet();toast("Primero crea tu cuenta o ingresa como dueño, y luego pagas con tarjeta.",4500);return;}pagarTarjeta();};
+      s.querySelectorAll("[data-wompi]").forEach(b=>{b.onclick=()=>pagarConWompiCuadra(b.dataset.wompi,b.dataset.anual==="1");});
       const go=s.querySelector("#cdGo");if(go)go.onclick=async()=>{
         const inp=s.querySelector("#cdIn");let cod=inp.value.trim().toUpperCase().replace(/\s+/g,"");if(/^[A-Z0-9]{11}$/.test(cod))cod=cod.slice(0,5)+"-"+cod.slice(5);
         if(cod.length<10){toast("Escribe el código completo");inp.focus();return;}
